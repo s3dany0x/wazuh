@@ -25,7 +25,7 @@ sed -i 's/memory: 4G/memory: 3500M/; s/memswap_limit: 4G/memswap_limit: 3500M/' 
 
 
 1) تأكد من الـ CPU وشوف الإصدارات
-bash
+
 cd ~/docker/prod1-thehive
 nproc
 cat ../versions.env
@@ -34,20 +34,20 @@ df -h /
 nproc لازم يطلع 4. ولو لسه 2، يبقى الـ VM محتاجة إعادة تشغيل بعد تغيير الـ CPU.
 
 2) التهيئة
-bash
+
 bash ./scripts/init.sh
 
 عند سؤال Server Name اكتب 192.168.10.128. ولو سألك عن الصلاحيات وافق.
 
 3) تأكد إن .env اتعمل (من غير ما تعرض الباسورد)
-bash
+
 grep -v -i password .env
 ls -la thehive/config certificates
 4) اختبر الـ compose من غير تشغيل
 bash
 docker compose config > /dev/null && echo "compose OK"
 5) نزّل الصور وشوف المساحة
-bash
+
 docker compose pull
 df -h /
 docker system df
@@ -55,7 +55,7 @@ docker system df
 لو المتاح بعد الـ pull أقل من 3 GB، وقّف ووسّع الديسك قبل ما تكمل.
 
 6) التشغيل
-bash
+
 docker compose up -d
 watch -n 5 'docker compose ps; echo; free -h'
 
