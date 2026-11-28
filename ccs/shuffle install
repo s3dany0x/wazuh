@@ -1,36 +1,116 @@
-# 1- Download Docker and Docker Compose
-  sudo apt update && sudo apt install -y git docker.io docker-compose-v2
-  sudo systemctl enable --now docker
-  sudo usermod -aG docker $USER
-  newgrp docker
+# 1. Install Docker and Docker Compose
+bash
+sudo apt update && sudo apt install -y git docker.io docker-compose-v2 curl jq
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+newgrp docker
+docker version --format '{{.Server.Version}}'
+docker compose version
+# 2. Prepare the host for OpenSearch
+bash
+sudo sysctl -w vm.max_map_count=262144
+echo "vm.max_map_count=262144" | sudo tee -a /etc/sysctl.conf
+sudo swapoff -a
 
-# 2- Prepare OpenSearch for shuffle
-  sudo sysctl -w vm.max_map_count=262144
-  echo "vm.max_map_count=262144" | sudo tee -a /etc/sysctl.conf
+swapoff -a follows the official Shuffle docs. If you want a small safety swap for the whole machine, add it back later, but keep it away from OpenSearch.
 
-# 3- install shuffle
-  git clone https://github.com/Shuffle/Shuffle
-  cd Shuffle
-  mkdir -p shuffle-database
-  sudo chown -R 1000:1000 shuffle-database
+Check the machine:
 
-# 4- Required changes in docker-compose.yml:
+bash
+nproc          # 4 recommended (2 minimum)
+free -h        # ~10 GB
+df -h /        # 40 GB or more recommended
+sudo ss -tlnp  # note which ports are already in use
+# 3. Get Shuffle
+bash
+cd ~
+git clone https://github.com/Shuffle/Shuffle
+cd Shuffle
+mkdir -p shuffle-database
+sudo chown -R 1000:1000 shuffle-database
+# 4. Edit .env BEFORE the first start
+bash
+cp .env .env.orig
+nano .env
 
-Open the file (vim docker-compose.yml or nano docker-compose.yml) and update these two items under the opensearch service:
-Reduce the Java Heap Size to 512m:
-Change:
-YAML
+Review these (variable names are from memory, confirm them in your .env):
+
+default admin username and password (SHUFFLE_DEFAULT_USERNAME, SHUFFLE_DEFAULT_PASSWORD)
+SHUFFLE_ENCRYPTION_MODIFIER: set a long random secret and SAVE IT somewhere safe. If you lose it, stored app authentications (API keys) can no longer be decrypted. Generate one with: openssl rand -hex 24
+# 5. Edit docker-compose.yml
+bash
+cp docker-compose.yml docker-compose.yml.orig
+grep -n -E "OPENSEARCH_JAVA_OPTS|9200|tenzir" docker-compose.yml
+# 5.1 OpenSearch heap: 2 GB (not 512m, not 3 GB)
+
+Change
+
+yaml
 - "OPENSEARCH_JAVA_OPTS=-Xms3072m -Xmx3072m"
-To:
-YAML
-- "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
-(You can increase it to 768m or 1024m later if system RAM allows, but 512m is safe for starting alongside Wazuh).
-Comment out (#) the ports block for 9200:9200:
-Update the lines as follows (preserving indentation):
-YAML
+
+to
+
+yaml
+- "OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g"
+# 5.2 Do not expose OpenSearch on the network
+
+Comment out the ports block of the opensearch service (keep the indentation):
+
+yaml
 # ports:
 #   - 9200:9200
+# 5.3 Optional: remove tenzir-node
 
-# 5- run shuffle
-  docker compose up -d
-  docker compose ps && free -h
+The old Shuffle stack ran a tenzir-node container that used about 700 MB. If you do not use it, delete or comment out its service block in docker-compose.yml.
+
+# 5.4 Check the file
+bash
+docker compose config > /dev/null && echo "compose OK"
+# 6. Start Shuffle
+bash
+docker compose up -d
+watch -n 5 'docker compose ps; echo; free -h'
+
+Wait until all containers are Up, then press Ctrl+C.
+
+Open the UI (port 3001 for HTTP, 3443 for HTTPS):
+
+http://<NEW-MACHINE-IP>:3001
+# 7. Verify resources
+bash
+docker stats --no-stream
+free -h
+df -h /
+
+Expected: shuffle-opensearch around 2 to 3 GB, everything else small. Start Shuffle first and check memory before adding MISP, Velociraptor, Grafana, etc.
+
+# 8. Migrate from the old Shuffle
+On the old Shuffle: open the workflow, Export it as JSON.
+On the new Shuffle: Import the JSON.
+Re-enter the TheHive app authentication (the API key does not travel with the export):
+URL: https://192.168.10.128:8443 (IP, no /thehive)
+API key: a NEW key for the shuffle@argus.local user
+SSL verify: False
+Check the new machine can reach TheHive:
+bash
+curl -sk -o /dev/null -w "%{http_code}\n" https://192.168.10.128:8443/api/v1/status
+Copy the NEW webhook URL from the Webhook node and press Start on it.
+On every Wazuh Manager (Cluster A, later Cluster B) edit ossec.conf:
+xml
+<integration>
+  <name>shuffle</name>
+  <hook_url>http://<NEW-MACHINE-IP>:3001/api/v1/hooks/webhook_xxxxxxxx</hook_url>
+  <level>7</level>
+  <alert_format>json</alert_format>
+</integration>
+
+then restart the manager: sudo systemctl restart wazuh-manager 7. Make sure Cluster A can reach the new machine on port 3001 (check ufw). 8. Generate a test alert (for example a few failed Windows logons) and confirm it shows up in TheHive. 9. Only after that, stop the old Shuffle on ccs-wazuh to free RAM:
+
+bash
+docker stack ls
+docker compose down     # from the old Shuffle folder, if it was started with compose
+# 9. Notes for the other tools on this machine
+Pick MISP, not OpenCTI (OpenCTI is much heavier).
+Uptime Kuma defaults to port 3001, which clashes with the Shuffle frontend. Use 3002.
+Run Uptime Kuma on a different machine if you can, so it can still alert when this one is down.
+Add tools one at a time and watch free -h after each.
