@@ -1,0 +1,10 @@
+$p = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell"
+
+# Script Block Logging (event 4104): نص الأوامر والسكريبتات
+New-Item -Path "$p\ScriptBlockLogging" -Force | Out-Null
+Set-ItemProperty -Path "$p\ScriptBlockLogging" -Name EnableScriptBlockLogging -Value 1 -Type DWord
+
+# Module Logging (event 4103): اختياري، بيسجل الـ cmdlets وقيمها
+New-Item -Path "$p\ModuleLogging\ModuleNames" -Force | Out-Null
+Set-ItemProperty -Path "$p\ModuleLogging" -Name EnableModuleLogging -Value 1 -Type DWord
+Set-ItemProperty -Path "$p\ModuleLogging\ModuleNames" -Name "*" -Value "*" -Type String
